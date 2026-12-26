@@ -20,6 +20,9 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Repository = "https://github.com/karimfaisall/celery-inflight"
+
 [project.optional-dependencies]
 ai = ["anthropic>=0.40"]
 dev = ["pytest>=8", "hypothesis>=6", "celery>=5.3", "ruff", "mypy", "build"]

@@ -27,7 +27,7 @@ class Anthropic:
         try:
             import anthropic
         except ImportError as exc:
-            raise RuntimeError('the AI fixer needs an extra: pip install "celery-inflight[ai]"') from exc
+            raise RuntimeError("the AI fixer needs the 'ai' extra, which installs the anthropic package") from exc
         self.client: Any = anthropic.Anthropic()  # untyped, since the SDK is an optional install
         self.model = model
         self.usage = Usage()
