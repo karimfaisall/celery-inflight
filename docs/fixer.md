@@ -1,7 +1,7 @@
 # AI fixer
 
 ```bash
-pip install "celery-inflight[ai] @ git+https://github.com/karimfaisall/celery-inflight@v0.1.0"
+pip install "celery-inflight[ai]"
 export ANTHROPIC_API_KEY=...
 inflight fix main           # show a proposed fix
 inflight fix main --write   # save it

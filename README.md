@@ -1,6 +1,7 @@
 # celery-inflight
 
 [![CI](https://github.com/karimfaisall/celery-inflight/actions/workflows/ci.yml/badge.svg)](https://github.com/karimfaisall/celery-inflight/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/celery-inflight)](https://pypi.org/project/celery-inflight/)
 
 **Your tests pass, and the deploy still breaks the jobs already waiting in the queue.**
 
@@ -16,11 +17,11 @@ after a deploy. Some crash. The worst ones run without an error, on the wrong da
 In any git repo that uses Celery:
 
 ```bash
-pip install git+https://github.com/karimfaisall/celery-inflight@v0.1.0
+pip install celery-inflight
 inflight check main    # or whichever branch is deployed
 ```
 
-It has no dependencies and never runs your code.
+It has no dependencies and never runs your code. With uv you can skip the install: `uvx celery-inflight check main`.
 
 ## Use it on every pull request
 
