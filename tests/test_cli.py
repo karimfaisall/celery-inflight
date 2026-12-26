@@ -1,0 +1,106 @@
+import json
+
+import pytest
+from helpers import HEADER, task
+
+from celery_inflight.cli import main
+
+PKG = {"app/__init__.py": "", "app/views.py": "from .tasks import job\n\njob.delay(1)\n"}
+
+
+def test_working_tree_check(git, capsys):
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    assert main(["check", "--repo", str(git.root)]) == 0
+    git.write({"app/tasks.py": task("a, b")})
+    assert main(["check", "--repo", str(git.root)]) == 1
+    out = capsys.readouterr().out
+    assert "app/tasks.py:4  ERROR  new-required-arg  app.tasks.job" in out
+
+
+def test_warnings_only_fail_in_strict_mode(git):
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    git.write({"app/tasks.py": task("a, b=1")})
+    assert main(["check", "--repo", str(git.root)]) == 0
+    assert main(["check", "--strict", "--repo", str(git.root)]) == 1
+
+
+def test_moved_to_a_new_untracked_file(git, capsys):
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    git.write({"app/tasks.py": HEADER, "app/mail.py": task("a")})
+    assert main(["check", "--format", "json", "--repo", str(git.root)]) == 1
+    [issue] = json.loads(capsys.readouterr().out)["issues"]
+    assert (issue["rule"], issue["path"]) == ("task-renamed", "app/mail.py")
+
+
+def test_branch_is_compared_with_where_it_started(git):
+    """Changes made on main after branching must not be blamed on the branch."""
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    git("checkout", "-qb", "feature")
+    git.commit({"readme.md": "hi"})
+    git("checkout", "-q", "main")
+    git.commit({"app/tasks.py": task("a, b")})
+    git("checkout", "-q", "feature")
+    assert main(["check", "main", "--repo", str(git.root)]) == 0
+    assert main(["check", "feature", "--head", "main", "--repo", str(git.root)]) == 1
+
+
+def test_test_files_are_skipped_by_default(git):
+    git.commit({"tests/test_x.py": task("a"), "v.py": "job.delay(1)"})
+    git.write({"tests/test_x.py": task("a, b")})
+    assert main(["check", "--repo", str(git.root)]) == 0
+    assert main(["check", "--include-tests", "--repo", str(git.root)]) == 1
+
+
+def test_broken_file_is_reported_not_crashed_on(git, capsys):
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    git.write({"app/tasks.py": "def task(:"})
+    assert main(["check", "--repo", str(git.root)]) == 0
+    assert "Skipped app/tasks.py" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ref", ["nope", "--output=/tmp/x"])
+def test_bad_ref_is_a_clear_error(git, capsys, ref):
+    git.commit(PKG)
+    assert main(["check", "--repo", str(git.root), "--", ref]) == 2
+    assert "can't find" in capsys.readouterr().err
+
+
+def test_github_output(git, capsys, monkeypatch, tmp_path_factory):
+    summary = tmp_path_factory.mktemp("s") / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    git.commit(PKG | {"app/tasks.py": task("a")})
+    git.write({"app/tasks.py": task("a, b")})
+    main(["check", "--format", "github", "--repo", str(git.root), "--", "main"])
+    assert capsys.readouterr().out.startswith("::error file=app/tasks.py,line=4,title=new-required-arg::")
+    assert "new-required-arg" in summary.read_text()
+
+
+@pytest.mark.parametrize(
+    ("call", "old", "new", "code"),
+    [
+        ("job.delay(1)", "a, b=1", "a", 0),  # nobody sends the removed argument
+        ("job.delay(1, 2)", "a, b=1", "a", 1),
+        ("job.apply_async((1,), {'b': 2}, countdown=5)", "a, b=1", "a", 1),
+        ("job.apply_async(args=[1], countdown=5)", "a, b=1", "a", 0),
+        ("job.delay(*stuff)", "a, b=1", "a", 1),  # can't tell, so stay strict
+        ("chain(first.s(), job.s(b=1))", "a, b=1", "a", 1),
+        ("tasks.job.si(1, 2)", "a, b", "b, a", 1),
+        ("job.delay(a=1, b=2)", "a, b", "b, a", 0),  # keywords survive a reorder
+        ("job.delay(1)", "user", "user_id", 1),
+        ("job(1, 2)", "a, b=1", "a", 0),  # a direct call never enters the queue
+    ],
+)
+def test_real_callers_decide_how_serious_it_is(git, capsys, call, old, new, code):
+    git.commit({"app/__init__.py": "", "app/views.py": f"\n{call}\n", "app/tasks.py": task(old)})
+    git.write({"app/tasks.py": task(new)})
+    assert main(["check", "--repo", str(git.root)]) == code
+    if code and "*" not in call and ".s(" not in call:
+        assert "Queued today by: app/views.py:2" in capsys.readouterr().out
+
+
+def test_keyword_callers_are_not_evidence_for_a_position_change(git, capsys):
+    git.commit({"app/__init__.py": "", "app/views.py": "job.delay(a=1)", "app/tasks.py": task("a")})
+    git.write({"app/tasks.py": task("x, a")})
+    main(["check", "--format", "json", "--repo", str(git.root)])
+    issues = json.loads(capsys.readouterr().out)["issues"]
+    assert {i["rule"]: i["severity"] for i in issues} == {"new-required-arg": "error", "args-shifted": "warning"}

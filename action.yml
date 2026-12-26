@@ -1,0 +1,31 @@
+name: Celery queue safety
+description: Fail a pull request when it would break Celery jobs that are already queued.
+inputs:
+  base:
+    description: Commit or branch that is deployed now. Defaults to the pull request's base.
+    default: ${{ github.event.pull_request.base.sha }}
+  strict:
+    description: Set to "true" to fail on warnings too.
+    default: "false"
+  app-name:
+    description: Variable name of your Celery app, if it isn't app, celery or celery_app.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        BASE: ${{ inputs.base }}
+        STRICT: ${{ inputs.strict }}
+        APP_NAME: ${{ inputs.app-name }}
+      run: |
+        python -m venv "$RUNNER_TEMP/inflight"
+        "$RUNNER_TEMP/inflight/bin/pip" install --quiet "$ACTION_DIR"
+        args=(--format github)
+        if [ "$STRICT" = "true" ]; then args+=(--strict); fi
+        if [ -n "$APP_NAME" ]; then args+=("--app-name=$APP_NAME"); fi
+        "$RUNNER_TEMP/inflight/bin/inflight" check "${args[@]}" -- "${BASE:-main}"

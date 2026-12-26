@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "celery-inflight"
+dynamic = ["version"]
+description = "Find Celery task changes that break jobs already waiting in the queue."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Faisal Karim" }]
+keywords = ["celery", "deployment", "backwards-compatibility", "static-analysis", "ci"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+ai = ["anthropic>=0.40"]
+dev = ["pytest>=8", "hypothesis>=6", "celery>=5.3", "ruff", "mypy", "build"]
+
+[project.scripts]
+inflight = "celery_inflight.cli:main"
+
+[tool.hatch.version]
+path = "src/celery_inflight/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "evals", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+[[tool.mypy.overrides]]
+module = "anthropic.*"
+ignore_missing_imports = true
