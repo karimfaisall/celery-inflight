@@ -1,5 +1,8 @@
 name: Celery queue safety
 description: Fail a pull request when it would break Celery jobs that are already queued.
+branding:
+  icon: shield
+  color: green
 inputs:
   base:
     description: Commit or branch that is deployed now. Defaults to the pull request's base.

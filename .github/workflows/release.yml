@@ -1,9 +1,9 @@
-# Publishes to PyPI when you push a tag like v0.1.0.
-# First add this repo as a "trusted publisher" on pypi.org (environment: pypi). No token needed.
+# Publishes to PyPI when a GitHub release is published. Pushing a tag alone doesn't publish anything.
+# First add this repo as a "trusted publisher" on pypi.org (workflow: release.yml, environment: pypi).
 name: Release
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 permissions:
   contents: read
 jobs:

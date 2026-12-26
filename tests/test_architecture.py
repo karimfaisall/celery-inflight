@@ -1,4 +1,4 @@
-"""Keep the promises the README and the design doc make about the code."""
+"""Keep the promises the docs make about the code."""
 
 import ast
 import re
@@ -8,7 +8,7 @@ import celery_inflight
 from celery_inflight.core.rules import RULES
 
 PACKAGE = Path(celery_inflight.__file__).parent
-README = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+DOCS = (Path(__file__).parent.parent / "docs" / "rules.md").read_text(encoding="utf-8")
 
 
 def imports(file: Path) -> set[str]:
@@ -34,5 +34,5 @@ def test_checking_never_needs_the_ai_code():
 
 
 def test_every_rule_is_documented_with_its_level():
-    documented = re.findall(r"^\| `([a-z-]+)` \|.*\| (error|warning) \|$", README, re.M)
+    documented = re.findall(r"^\| `([a-z-]+)` \|.*\| (error|warning) \|$", DOCS, re.M)
     assert documented == [(r.id, r.severity.value) for r in RULES]

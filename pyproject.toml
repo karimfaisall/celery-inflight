@@ -1,12 +1,11 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [project]
 name = "celery-inflight"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "Find Celery task changes that break jobs already waiting in the queue."
-readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -29,12 +28,25 @@ dev = ["pytest>=8", "hypothesis>=6", "celery>=5.3", "ruff", "mypy", "build"]
 
 [project.scripts]
 inflight = "celery_inflight.cli:main"
+celery-inflight = "celery_inflight.cli:main" # so "uvx celery-inflight" works
 
 [tool.hatch.version]
 path = "src/celery_inflight/__init__.py"
 
+# PyPI can't follow relative links, so point them at GitHub in the published copy.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\(docs/demo\.gif\)'
+replacement = "](https://raw.githubusercontent.com/karimfaisall/celery-inflight/main/docs/demo.gif)"
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\(docs/'
+replacement = "](https://github.com/karimfaisall/celery-inflight/blob/main/docs/"
+
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "evals", "README.md", "LICENSE"]
+include = ["src", "tests", "evals", "docs/rules.md", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

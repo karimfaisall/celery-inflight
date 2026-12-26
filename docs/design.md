@@ -26,7 +26,7 @@ arguments would grow exponentially, so it tries none, all, each one alone, and e
 **Never import the code.** Importing a Django project in CI needs settings, a database URL and trust in the pull
 request. Reading source with `ast` needs none of that and works on any commit in history. The price is that
 decorators and task names built at runtime can't be resolved. Those cases are lowered to a warning or skipped, and
-the README says so.
+[the rules](rules.md) and the limits below spell them out.
 
 **Lower a level only on proof.** Many signature changes are harmless because no caller uses the affected argument.
 Blocking on all of them would get the tool switched off. An error is lowered only when every caller was found and
@@ -58,6 +58,10 @@ code (git) and one queue (Celery), so there are no plugin interfaces for a secon
 
 ## What it can't catch
 
+- **Class-based tasks** (`class MyTask(Task)`) and task names built at runtime.
+- **Callers it can't tell apart or see.** They are matched by name, so two tasks with the same function name can be
+  mixed up. Callers in other repositories are invisible. If other services queue your tasks, use `--strict`.
+- **An unusual app name.** If your Celery app variable isn't `app`, `celery` or `celery_app`, pass `--app-name`.
 - **Meaning.** `amount` in euros becoming `amount` in cents has the same signature.
 - **Return values.** A chain passes one task's result to the next. A changed result isn't checked.
 - **Serialization.** An argument that changes from an ID to an object isn't checked.
