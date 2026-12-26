@@ -77,9 +77,10 @@ class Repo:
         data = stdout.read(int(header[-1]) + 1)[:-1]
         return data.decode("utf-8-sig", errors="replace") if header[-2] == b"blob" else None
 
-    def files_containing(self, ref: str, word: str) -> list[str]:
-        """Python files at ``ref`` that contain ``word``."""
-        command = ["git", "-C", str(self.root), "grep", "-lzwF", "-e", word, ref, "--", "*.py"]
+    def files_containing(self, ref: str, *words: str) -> list[str]:
+        """Python files at ``ref`` that contain any of ``words``."""
+        command = ["git", "-C", str(self.root), "grep", "-lzwF"]
+        command += [part for word in words for part in ("-e", word)] + [ref, "--", "*.py"]
         out = subprocess.run(command, capture_output=True, check=False)
         if out.returncode > 1:  # 1 only means "no matches"
             raise GitError(out.stderr.decode(errors="replace").strip())

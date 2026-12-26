@@ -87,7 +87,12 @@ def test_github_output(git, capsys, monkeypatch, tmp_path_factory):
         ("tasks.job.si(1, 2)", "a, b", "b, a", 1),
         ("job.delay(a=1, b=2)", "a, b", "b, a", 0),  # keywords survive a reorder
         ("job.delay(1)", "user", "user_id", 1),
-        ("job(1, 2)", "a, b=1", "a", 0),  # a direct call never enters the queue
+        ("app.send_task('app.tasks.job', (1, 2))", "a, b=1", "a", 1),
+        ("app.send_task('app.tasks.job', args=[1], countdown=5)", "a, b=1", "a", 0),
+        ("app.send_task('app.tasks.job', kwargs={'b': 2, 'a': 1})", "a, b=1", "a", 1),
+        ("BEAT = {'x': {'task': 'app.tasks.job', 'schedule': 60, 'args': (1, 2)}}", "a, b=1", "a", 1),
+        ("BEAT = {'x': {'task': 'app.tasks.job', 'schedule': 60, 'args': (1,)}}", "a, b=1", "a", 0),
+        ("BEAT = {'x': {'task': 'app.tasks.job', 'schedule': 60}}", "a=1", "a", 1),
     ],
 )
 def test_real_callers_decide_how_serious_it_is(git, capsys, call, old, new, code):
@@ -96,6 +101,31 @@ def test_real_callers_decide_how_serious_it_is(git, capsys, call, old, new, code
     assert main(["check", "--repo", str(git.root)]) == code
     if code and "*" not in call and ".s(" not in call:
         assert "Queued today by: app/views.py:2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "from .tasks import job as send\nsend.delay(1, 2)",
+        "from celery import signature\nsignature('app.tasks.job', args=(1, 2)).delay()",
+        "app.send_task('app.tasks.job', *stuff)",
+        "job(1, 2)",  # a direct call never enters the queue, so this counts as no caller
+        "app.send_task('other.job', (1,))",
+        "",
+    ],
+)
+def test_an_unknown_or_missing_caller_stays_an_error(git, call):
+    """The tool may only relax when it has seen every caller, never because it found none."""
+    git.commit({"app/__init__.py": "", "app/views.py": call, "app/tasks.py": task("a, b=1")})
+    git.write({"app/tasks.py": task("a")})
+    assert main(["check", "--repo", str(git.root)]) == 1
+
+
+def test_an_aliased_import_is_followed(git, capsys):
+    git.commit(PKG | {"app/views.py": "from .tasks import job as send\nsend.delay(1)", "app/tasks.py": task("a, b=1")})
+    git.write({"app/tasks.py": task("a")})
+    assert main(["check", "--repo", str(git.root)]) == 0
+    assert "None of the callers" in capsys.readouterr().out
 
 
 def test_keyword_callers_are_not_evidence_for_a_position_change(git, capsys):

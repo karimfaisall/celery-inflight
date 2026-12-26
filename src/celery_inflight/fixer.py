@@ -10,7 +10,7 @@ import ast
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from .calls import P, failures
 from .compare import compare_signatures, guess_renames
@@ -57,7 +57,7 @@ class Anthropic:
             import anthropic
         except ImportError as exc:
             raise RuntimeError('the AI fixer needs an extra: pip install "celery-inflight[ai]"') from exc
-        self.client = anthropic.Anthropic()
+        self.client: Any = anthropic.Anthropic()  # untyped, since the SDK is an optional install
         self.model = model
         self.usage = Usage()
 
@@ -66,7 +66,7 @@ class Anthropic:
             model=self.model,
             max_tokens=8000,
             system=system,
-            messages=messages,  # type: ignore[arg-type]
+            messages=messages,
         )
         self.usage.input_tokens += response.usage.input_tokens
         self.usage.output_tokens += response.usage.output_tokens
