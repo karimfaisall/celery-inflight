@@ -17,9 +17,9 @@ from collections import Counter
 from pathlib import Path
 
 from celery_inflight.check import check
+from celery_inflight.core.models import Severity
+from celery_inflight.core.parser import DEFAULT_APP_NAMES
 from celery_inflight.git import Repo
-from celery_inflight.models import Severity
-from celery_inflight.parser import DEFAULT_APP_NAMES
 
 
 def scan(path: str, app_names: frozenset[str]) -> dict:

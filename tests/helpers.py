@@ -1,8 +1,8 @@
 import subprocess
 from pathlib import Path
 
-from celery_inflight.models import Task
-from celery_inflight.parser import parse_tasks
+from celery_inflight.core.models import Task
+from celery_inflight.core.parser import parse_tasks
 
 HEADER = "from celery import shared_task\n\n"
 

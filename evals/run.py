@@ -15,8 +15,9 @@ from pathlib import Path
 
 from cases import CASES
 
-from celery_inflight.fixer import DEFAULT_MODEL, Anthropic, propose
-from celery_inflight.parser import parse_tasks
+from celery_inflight.core.parser import parse_tasks
+from celery_inflight.fix.model import DEFAULT_MODEL, Anthropic
+from celery_inflight.fix.propose import propose
 
 
 def main() -> None:

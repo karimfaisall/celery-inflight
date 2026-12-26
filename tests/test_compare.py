@@ -5,9 +5,9 @@ from helpers import HEADER, one, parse, task
 from hypothesis import given
 from hypothesis import strategies as st
 
-from celery_inflight.calls import failures
-from celery_inflight.compare import compare, compare_signatures, guess_renames
-from celery_inflight.models import Severity
+from celery_inflight.core.compare import compare, compare_signatures, guess_renames
+from celery_inflight.core.jobs import failures
+from celery_inflight.core.models import Severity
 
 E, W = Severity.ERROR, Severity.WARNING
 

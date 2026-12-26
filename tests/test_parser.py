@@ -1,7 +1,7 @@
 import pytest
 from helpers import parse, task
 
-from celery_inflight.parser import module_name
+from celery_inflight.core.parser import module_name
 
 
 def names(source):

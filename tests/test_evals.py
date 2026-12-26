@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from celery_inflight.fixer import why_not_fixable
-from celery_inflight.parser import parse_tasks
+from celery_inflight.core.parser import parse_tasks
+from celery_inflight.fix.verify import why_not_fixable
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "evals"))
 from cases import CASES  # noqa: E402

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from .check import Report
-from .models import Issue, Severity
+from .core.models import Issue, Severity
 
 
 def _count(n: int, word: str) -> str:

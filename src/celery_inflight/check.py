@@ -1,13 +1,19 @@
+"""The whole check: read two versions from git, compare them, then look for real callers."""
+
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
-from .callers import TEST_FILE, add_evidence
-from .compare import compare, order
+from .core.callers import Caller, find_callers, weigh
+from .core.compare import compare, order
+from .core.models import Issue, Severity, Task
+from .core.parser import DEFAULT_APP_NAMES, MAYBE_TASK, module_name, parse_tasks
+from .core.rules import TASK_REMOVED, TASK_RENAMED
 from .git import Repo
-from .models import Issue, Severity, Task
-from .parser import DEFAULT_APP_NAMES, MAYBE_TASK, module_name, parse_tasks
+
+TEST_FILE = re.compile(r"(^|/)(tests?|testing)/|(^|/)(test_[^/]*|[^/]*_test|conftest)\.py$")
 
 
 @dataclass
@@ -55,5 +61,26 @@ def check(
         report.old += parsed[0]
         report.new += parsed[1]
     report.checked = len({t.name for t in report.old})
-    report.issues = order(add_evidence(compare(report.old, report.new), report.old, report.new, repo, base))
+    report.issues = order(_add_evidence(compare(report.old, report.new), report, repo, base))
     return report
+
+
+def _add_evidence(issues: list[Issue], report: Report, repo: Repo, base: str) -> list[Issue]:
+    """Back up each argument error with the code that queues such a job today."""
+    before, after = {t.name: t for t in report.old}, {t.name: t for t in report.new}
+    cache: dict[str, list[Caller]] = {}
+
+    def callers(task: Task) -> list[Caller]:
+        if task.name not in cache:
+            files = [f for f in repo.files_containing(base, task.func_name, task.name) if not TEST_FILE.search(f)]
+            cache[task.name] = [c for f in files for c in find_callers(repo.read(base, f) or "", f, task)]
+        return cache[task.name]
+
+    out = []
+    for issue in issues:
+        old, new = before.get(issue.task), after.get(issue.task)
+        about_name = issue.rule in (TASK_RENAMED.id, TASK_REMOVED.id)  # lost whatever the arguments are
+        if issue.severity is Severity.ERROR and not about_name and old and new:
+            issue = weigh(issue, callers(old), new)
+        out.append(issue)
+    return out

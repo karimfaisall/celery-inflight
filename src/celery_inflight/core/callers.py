@@ -3,26 +3,22 @@
 from __future__ import annotations
 
 import ast
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from .calls import Call as Shape
-from .calls import P, call_failure
-from .git import Repo
+from .jobs import POSITIONAL, JobShape, failure_of
 from .models import Issue, Severity, Task
+from .rules import ARGS_SHIFTED
 
-TEST_FILE = re.compile(r"(^|/)(tests?|testing)/|(^|/)(test_[^/]*|[^/]*_test|conftest)\.py$")
 _SENDERS = {"delay", "apply_async", "s", "si", "signature"}
 _BY_NAME = {"send_task", "signature"}
-_NAME_RULES = {"task-renamed", "task-removed"}
 
 
 @dataclass(frozen=True)
 class Caller:
     path: str
     line: int
-    shape: Shape | None  # None when the arguments can't be read from the source, like *args
+    job: JobShape | None  # None when the arguments can't be read from the source, like *args
 
 
 def find_callers(source: str, path: str, task: Task) -> list[Caller]:
@@ -51,7 +47,7 @@ def _local_names(tree: ast.Module, task: Task) -> set[str]:
     return {task.func_name} | {a.asname for a in imports if a.asname and a.name == task.func_name}
 
 
-def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, Shape | None]:
+def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, JobShape | None]:
     """Does this call queue the task, and with which arguments?"""
     func = node.func
     method = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
@@ -70,7 +66,7 @@ def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, Shape | No
     return True, None  # .s() and .signature() may receive an extra argument from a chain
 
 
-def _scheduled(node: ast.Dict, task: Task) -> tuple[bool, Shape | None]:
+def _scheduled(node: ast.Dict, task: Task) -> tuple[bool, JobShape | None]:
     """A beat schedule entry: ``{"task": "app.tasks.job", "schedule": 60, "args": (1,)}``."""
     entry = {k.value: v for k, v in zip(node.keys, node.values, strict=True) if isinstance(k, ast.Constant)}
     if "schedule" not in entry or not _names_task(entry.get("task"), task):
@@ -90,14 +86,14 @@ def _argument(node: ast.Call, position: int, *keywords: str) -> ast.expr | None:
     return next((k.value for k in node.keywords if k.arg in keywords), None)
 
 
-def _options_shape(node: ast.Call, first: int, task: Task) -> Shape | None:
+def _options_shape(node: ast.Call, first: int, task: Task) -> JobShape | None:
     """Read ``args`` and ``kwargs`` from an apply_async-style call, where ``args`` is argument ``first``."""
     if any(k.arg is None for k in node.keywords) or any(isinstance(a, ast.Starred) for a in node.args):
         return None
     return _literal_shape(_argument(node, first, "args"), _argument(node, first + 1, "kwargs"), task)
 
 
-def _literal_shape(args: ast.expr | None, kwargs: ast.expr | None, task: Task) -> Shape | None:
+def _literal_shape(args: ast.expr | None, kwargs: ast.expr | None, task: Task) -> JobShape | None:
     args = ast.Tuple([], ast.Load()) if _is_empty(args) else args
     kwargs = ast.Dict([], []) if _is_empty(kwargs) else kwargs
     if not isinstance(args, (ast.Tuple, ast.List)) or not isinstance(kwargs, ast.Dict):
@@ -110,44 +106,25 @@ def _is_empty(node: ast.expr | None) -> bool:
     return node is None or (isinstance(node, ast.Constant) and node.value is None)
 
 
-def _shape(args: Sequence[ast.expr], keywords: Sequence[str | None], task: Task) -> Shape | None:
+def _shape(args: Sequence[ast.expr], keywords: Sequence[str | None], task: Task) -> JobShape | None:
     if None in keywords or any(isinstance(a, ast.Starred) for a in args):
         return None
-    slots = [
-        p.name for p in task.signature.parameters.values() if p.kind in (P.POSITIONAL_ONLY, P.POSITIONAL_OR_KEYWORD)
-    ]
+    slots = [p.name for p in task.signature.parameters.values() if p.kind in POSITIONAL]
     if len(args) > len(slots):
         return None
-    return Shape(tuple(slots[: len(args)]), tuple(k for k in keywords if k))
+    return JobShape(tuple(slots[: len(args)]), tuple(k for k in keywords if k))
 
 
-def add_evidence(issues: list[Issue], old: list[Task], new: list[Task], repo: Repo, base: str) -> list[Issue]:
-    """Attach real call sites to errors, and downgrade errors only when every caller is known to be safe."""
-    before, after = {t.name: t for t in old}, {t.name: t for t in new}
-    cache: dict[str, list[Caller]] = {}
-    out = []
-    for issue in issues:
-        task, now = before.get(issue.task), after.get(issue.task)
-        if issue.severity is not Severity.ERROR or issue.rule in _NAME_RULES or not task or not now:
-            out.append(issue)
-            continue
-        if task.name not in cache:
-            files = repo.files_containing(base, task.func_name, task.name)
-            cache[task.name] = [
-                c for f in files if not TEST_FILE.search(f) for c in find_callers(repo.read(base, f) or "", f, task)
-            ]
-        callers = cache[task.name]
-        breaking = [c for c in callers if c.shape and call_failure(c.shape, now.signature)]
-        if issue.rule == "args-shifted":  # positions don't matter to callers that only use keywords
-            breaking = [c for c in breaking if c.shape and c.shape.args]
-        if breaking:
-            where = tuple(f"{c.path}:{c.line}" for c in breaking)
-            out.append(replace(issue, callers=where))
-        elif callers and all(c.shape for c in callers):
-            why = "None of the callers in this repo sends such a job."
-            out.append(replace(issue, severity=Severity.WARNING, message=f"{issue.message} {why}"))
-        elif callers:
-            out.append(issue)  # some callers can't be read, so stay strict
-        else:  # finding nothing isn't proof: the caller may be in another repo or built at runtime
-            out.append(replace(issue, message=f"{issue.message} No caller found in this repo, so check by hand."))
-    return out
+def weigh(issue: Issue, callers: list[Caller], now: Task) -> Issue:
+    """Attach the call sites that prove an error. Lower it only when every caller is known to be safe."""
+    breaking = [c for c in callers if c.job and failure_of(c.job, now.signature)]
+    if issue.rule == ARGS_SHIFTED.id:  # positions don't matter to callers that only use keywords
+        breaking = [c for c in breaking if c.job and c.job.args]
+    if breaking:
+        return replace(issue, callers=tuple(f"{c.path}:{c.line}" for c in breaking))
+    if not callers:  # finding nothing isn't proof: the caller may be in another repo or built at runtime
+        return replace(issue, message=f"{issue.message} No caller found in this repo, so check by hand.")
+    if all(c.job for c in callers):
+        why = "None of the callers in this repo sends such a job."
+        return replace(issue, severity=Severity.WARNING, message=f"{issue.message} {why}")
+    return issue  # some callers can't be read, so stay strict

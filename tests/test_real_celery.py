@@ -12,7 +12,7 @@ from celery.contrib.testing.worker import start_worker  # noqa: E402
 from celery.signals import task_failure, task_success, task_unknown  # noqa: E402
 from helpers import one  # noqa: E402
 
-from celery_inflight.calls import call_shapes, failures  # noqa: E402
+from celery_inflight.core.jobs import failures, job_shapes  # noqa: E402
 
 CASES = [
     ("a", "a, b"),
@@ -76,8 +76,8 @@ def run(old: str, new: str, calls, new_name: str = "job"):
 @pytest.mark.parametrize(("old", "new"), CASES)
 def test_predictions_match_a_real_worker(old, new):
     a, b = one(old).signature, one(new).signature
-    calls = list(call_shapes(a))
-    predicted = {f.call: f for f in failures(a, b)}
+    calls = list(job_shapes(a))
+    predicted = {f.job: f for f in failures(a, b)}
     for call, actual in zip(calls, run(old, new, calls), strict=True):
         expected = predicted.get(call)
         if expected and expected.kind == "crash":
@@ -89,5 +89,5 @@ def test_predictions_match_a_real_worker(old, new):
 
 
 def test_jobs_for_a_renamed_task_are_thrown_away():
-    calls = list(call_shapes(one("a").signature))
+    calls = list(job_shapes(one("a").signature))
     assert set(run("a", "a", calls, new_name="better")) == {"thrown away"}
