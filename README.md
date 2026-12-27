@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # needed to compare with the base branch
-      - uses: karimfaisall/celery-inflight@v0.1.0
+      - uses: karimfaisall/celery-inflight@v0.2.0
 ```
 
 ## Does this happen in real projects?
