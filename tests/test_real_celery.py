@@ -30,15 +30,20 @@ CASES = [
 ]
 
 
-def make_app(params: str, name: str = "job"):
+def make_app(params: str, name: str = "job", style: str = "function"):
     app = celery.Celery("test", broker="memory://", backend="cache+memory://", set_as_current=False)
-    scope: dict = {"__name__": "jobs"}
+    scope: dict = {"__name__": "jobs", "Task": celery.Task}
+    if style == "class":
+        body = "values = dict(locals())\n        del values['self']\n        return values"
+        exec(f"class Job(Task):\n    name = {name!r}\n    def run(self, {params}):\n        {body}", scope)
+        app.register_task(scope["Job"]())
+        return app
     exec(f"def job({params}):\n    return dict(locals())", scope)
     app.task(name=name, shared=False)(scope["job"])
     return app
 
 
-def run(old: str, new: str, calls, new_name: str = "job"):
+def run(old: str, new: str, calls, new_name: str = "job", style: str = "function"):
     """Queue ``calls`` with the old app, run a worker with the new one, return what happened."""
     results: dict = {}
 
@@ -55,9 +60,9 @@ def run(old: str, new: str, calls, new_name: str = "job"):
     task_failure.connect(crashed)
     task_unknown.connect(unknown)
     try:
-        sender = make_app(old).tasks["job"]
+        sender = make_app(old, style=style).tasks["job"]
         ids = [sender.apply_async(c.args, {k: k for k in c.kwargs}).id for c in calls]
-        receiver = make_app(new, new_name)
+        receiver = make_app(new, new_name, style)
         last = receiver.tasks[new_name]
         with start_worker(receiver, pool="solo", perform_ping_check=False, loglevel="CRITICAL"):
             import time
@@ -73,12 +78,14 @@ def run(old: str, new: str, calls, new_name: str = "job"):
         task_unknown.disconnect(unknown)
 
 
-@pytest.mark.parametrize(("old", "new"), CASES)
-def test_predictions_match_a_real_worker(old, new):
+@pytest.mark.parametrize(
+    ("old", "new", "style"), [(*c, "function") for c in CASES] + [(*c, "class") for c in CASES[:6]]
+)
+def test_predictions_match_a_real_worker(old, new, style):
     a, b = one(old).signature, one(new).signature
     calls = list(job_shapes(a))
     predicted = {f.job: f for f in failures(a, b)}
-    for call, actual in zip(calls, run(old, new, calls), strict=True):
+    for call, actual in zip(calls, run(old, new, calls, style=style), strict=True):
         expected = predicted.get(call)
         if expected and expected.kind == "crash":
             assert actual == "TypeError", call

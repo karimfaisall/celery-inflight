@@ -26,6 +26,8 @@ def why_not_fixable(old: Task, new: Task) -> str | None:
             "old jobs and new callers use the same position for different values, so no single "
             "function can serve both. Restore the old order, or create a new task with a new name"
         )
+    if new.is_class:
+        return "it's a class-based task, and the fixer only supports functions"
     if new.node.col_offset:
         return "the task is nested inside another block, which the fixer doesn't support"
     return None

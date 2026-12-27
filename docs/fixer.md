@@ -20,3 +20,5 @@ the checker knows whether a job will run, not whether "EUR" is the right currenc
 
 Only the old and new source of the broken task is sent to Anthropic. `check` never uses the network.
 [`evals/run.py`](../evals/run.py) measures the fixer on 12 broken tasks.
+
+It only fixes decorated functions, not class-based tasks.

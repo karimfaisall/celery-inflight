@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 
 from .jobs import POSITIONAL, JobShape, failure_of
 from .models import Issue, Severity, Task
+from .parser import last_name
 from .rules import ARGS_SHIFTED
 
 _SENDERS = {"delay", "apply_async", "s", "si", "signature"}
@@ -31,7 +32,7 @@ def find_callers(source: str, path: str, task: Task) -> list[Caller]:
     out = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
-            found, shape = _scheduled(node, task)
+            found, shape = _scheduled(node, names, task)
         elif isinstance(node, ast.Call):
             found, shape = _sent(node, names, task)
         else:
@@ -42,23 +43,30 @@ def find_callers(source: str, path: str, task: Task) -> list[Caller]:
 
 
 def _local_names(tree: ast.Module, task: Task) -> set[str]:
-    """What this file calls the task: its own name, plus any ``import job as other``."""
+    """What this file calls the task: its own names, plus any ``import job as other``."""
+    own = {task.func_name, *task.instances}
     imports = (a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names)
-    return {task.func_name} | {a.asname for a in imports if a.asname and a.name == task.func_name}
+    return own | {a.asname for a in imports if a.asname and a.name in own}
 
 
 def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, JobShape | None]:
     """Does this call queue the task, and with which arguments?"""
     func = node.func
     method = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-    if method in _BY_NAME and _names_task(_argument(node, 0, "name", "task"), task):
+    if method in _BY_NAME and _names_task(_argument(node, 0, "name", "task"), names, task):
         # A signature can still gain arguments from a chain, so only send_task is certain.
         return True, _options_shape(node, 1, task) if method == "send_task" else None
     if not isinstance(func, ast.Attribute) or method not in _SENDERS:
         return False, None
     target = func.value
-    if (target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)) not in names:
-        return False, None
+    if isinstance(target, ast.Subscript):  # app.tasks["app.tasks.job"].delay()
+        if not _names_task(target.slice, names, task):
+            return False, None
+    else:
+        if task.is_class and isinstance(target, ast.Call):  # Job().delay()
+            target = target.func
+        if last_name(target) not in names:
+            return False, None
     if method in ("delay", "si"):
         return True, _shape(node.args, [k.arg for k in node.keywords], task)
     if method == "apply_async":
@@ -66,17 +74,20 @@ def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, JobShape |
     return True, None  # .s() and .signature() may receive an extra argument from a chain
 
 
-def _scheduled(node: ast.Dict, task: Task) -> tuple[bool, JobShape | None]:
+def _scheduled(node: ast.Dict, names: set[str], task: Task) -> tuple[bool, JobShape | None]:
     """A beat schedule entry: ``{"task": "app.tasks.job", "schedule": 60, "args": (1,)}``."""
     entry = {k.value: v for k, v in zip(node.keys, node.values, strict=True) if isinstance(k, ast.Constant)}
-    if "schedule" not in entry or not _names_task(entry.get("task"), task):
+    if "schedule" not in entry or not _names_task(entry.get("task"), names, task):
         return False, None
     if None in node.keys:  # a ** spread may add arguments
         return True, None
     return True, _literal_shape(entry.get("args"), entry.get("kwargs"), task)
 
 
-def _names_task(node: ast.expr | None, task: Task) -> bool:
+def _names_task(node: ast.expr | None, names: set[str], task: Task) -> bool:
+    """Is this the task's name, written out or as ``job.name``?"""
+    if isinstance(node, ast.Attribute) and node.attr == "name":
+        return last_name(node.value) in names
     return isinstance(node, ast.Constant) and node.value == task.name
 
 

@@ -11,6 +11,13 @@ def task(params: str, body: str = "    return 1", deco: str = "@shared_task", na
     return f"{HEADER}{deco}\ndef {name}({params}):\n{body}\n"
 
 
+def class_task(params: str, extra: str = "", base: str = "Task") -> str:
+    return (
+        f"from celery import Task\nfrom .celery import app\n\n\nclass Job({base}):\n{extra}"
+        f"    def run({params}):\n        return 1\n\n\njob = app.register_task(Job())\n"
+    )
+
+
 def parse(source: str, path: str = "app/tasks.py", module: str = "app.tasks") -> list[Task]:
     return parse_tasks(source, path, module)
 

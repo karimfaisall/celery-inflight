@@ -131,7 +131,7 @@ def compare_signatures(old: Task, new: Task) -> list[Issue]:
                 rolling.setdefault((cause, p), failure)
     for (cause, p), failure in rolling.items():
         rule = _ROLLING.get(cause, rules.ROLLING_DEPLOY)
-        issues.append(rule.issue(new, example=failure.job.render(new.func_name), name=p, detail=failure.detail))
+        issues.append(rule.issue(new, example=failure.job.render(new.sender), name=p, detail=failure.detail))
     if changed := sorted(set(old.wrappers) ^ set(new.wrappers)):
         # A wrapper can add or remove arguments, and we don't run code to find out.
         note = f" Not certain: the decorator @{changed[0]} was added or removed too, and may handle this."
@@ -188,7 +188,7 @@ def _queued_issue(cause: Cause, name: str, failure: Failure, old: Task, new: Tas
         message = "Argument positions changed. Queued jobs that pass values by position will crash."
     return _QUEUED[cause].issue(
         new,
-        example=failure.job.render(old.func_name),
+        example=failure.job.render(old.sender),
         message=message,
         severity=severity,
         name=name,

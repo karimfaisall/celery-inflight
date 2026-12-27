@@ -33,6 +33,10 @@ Blocking on all of them would get the tool switched off. An error is lowered onl
 read, and none of them breaks. "No caller found" is not proof: the caller may be in another repository. An earlier
 version treated it as proof and let real breaks through when a task was imported under another name.
 
+**Most `Task` classes aren't tasks.** In the projects I scanned, `class X(Task)` is almost always a `base=` for
+decorated functions. Reporting those would be noise, so a class only counts when it has a `run` method, isn't
+`abstract`, and either inherits from Celery's `Task` or is passed to `register_task`.
+
 **Compare with the merge base.** Changes that landed on `main` after you branched aren't yours and shouldn't fail
 your build.
 
@@ -58,7 +62,7 @@ code (git) and one queue (Celery), so there are no plugin interfaces for a secon
 
 ## What it can't catch
 
-- **Class-based tasks** (`class MyTask(Task)`) and task names built at runtime.
+- **Task names built at runtime**, and class-based tasks whose `run` method comes from a parent in another file.
 - **Callers it can't tell apart or see.** They are matched by name, so two tasks with the same function name can be
   mixed up. Callers in other repositories are invisible. If other services queue your tasks, use `--strict`.
 - **An unusual app name.** If your Celery app variable isn't `app`, `celery` or `celery_app`, pass `--app-name`.

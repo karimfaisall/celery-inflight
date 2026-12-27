@@ -1,5 +1,5 @@
 import pytest
-from helpers import HEADER, one, task
+from helpers import HEADER, class_task, one, parse, task
 
 from celery_inflight.cli import main
 from celery_inflight.fix import workflow
@@ -78,6 +78,11 @@ def test_renamed_argument_can_accept_both_names():
 def test_swapped_arguments_are_refused_without_calling_the_model():
     fix = propose(one("a, b"), one("b, a"), "", "", Scripted())
     assert "same position" in fix.problems[0]
+
+
+def test_class_based_tasks_are_refused_without_calling_the_model():
+    [old], [new] = parse(class_task("self, a")), parse(class_task("self, a, b"))
+    assert "class-based" in propose(old, new, "", "", Scripted()).problems[0]
 
 
 @pytest.fixture

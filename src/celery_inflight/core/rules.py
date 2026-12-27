@@ -77,7 +77,7 @@ TASK_RENAMED = Rule(
     "task-renamed",
     Severity.ERROR,
     "The task's name changed from '{name}' to '{new_name}'. Workers throw away queued jobs that use the old name.",
-    'Keep the old name: add name="{name}" to the task decorator.',
+    'Keep the old name: set name="{name}" on the task.',
 )
 TASK_REMOVED = Rule(
     "task-removed",

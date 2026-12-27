@@ -72,7 +72,8 @@ def _add_evidence(issues: list[Issue], report: Report, repo: Repo, base: str) ->
 
     def callers(task: Task) -> list[Caller]:
         if task.name not in cache:
-            files = [f for f in repo.files_containing(base, task.func_name, task.name) if not TEST_FILE.search(f)]
+            words = (task.func_name, task.name, *task.instances)
+            files = [f for f in repo.files_containing(base, *words) if not TEST_FILE.search(f)]
             cache[task.name] = [c for f in files for c in find_callers(repo.read(base, f) or "", f, task)]
         return cache[task.name]
 

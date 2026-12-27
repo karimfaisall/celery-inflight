@@ -54,7 +54,7 @@ the fix the tool suggests.
 - It finds arguments that were added, removed, renamed or reordered, and tasks that were renamed or removed.
   [All 12 rules](docs/rules.md)
 - It checks names and arguments, not meaning. Changing `amount` from euros to cents looks safe to it.
-- It doesn't see class-based tasks, or callers in other repositories.
+- It reads decorated functions and class-based tasks. It doesn't see callers in other repositories.
 - `inflight fix` can ask an AI model for a safe version and checks the answer before showing it.
   [How that works](docs/fixer.md)
 - The predictions are tested against a real Celery worker.

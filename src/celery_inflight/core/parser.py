@@ -5,14 +5,14 @@ from __future__ import annotations
 import ast
 import inspect
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import PurePosixPath
 
 from .models import Task
 
 DEFAULT_APP_NAMES = frozenset({"app", "celery", "celery_app"})
 _IGNORE = re.compile(r"#\s*inflight:\s*ignore(?:\[([\w\-, ]+)\])?")
-MAYBE_TASK = re.compile(r"\bshared_task\b|\.\s*task\b|\bcelery\s+import\b.*\btask\b")
+MAYBE_TASK = re.compile(r"\bshared_task\b|\bregister_task\b|\bTask\b|\.\s*task\b|\bcelery\s+import\b.*\btask\b")
 _KIND = inspect._ParameterKind
 
 
@@ -83,7 +83,111 @@ def parse_tasks(
                 ignored=_ignored(lines, node),
             )
             break
+    for task in _class_tasks(tree, path, module, apps, lines):
+        found.setdefault(task.name, task)
     return list(found.values())
+
+
+def _class_tasks(tree: ast.Module, path: str, module: str, apps: set[str], lines: list[str]) -> Iterator[Task]:
+    """Tasks written as ``class Job(Task)`` with a ``run`` method.
+
+    Most Task classes in real projects are only a ``base=`` for decorated functions. Those have no ``run``
+    of their own, or are marked ``abstract``, so they are left out.
+    """
+    classes = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    roots = {
+        a.asname or a.name
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "celery"
+        for a in n.names
+        if a.name == "Task"
+    }
+    instances, registered = _instances(tree, classes)
+    for cls in classes.values():
+        family = _family(cls, classes)
+        from_celery = any(_is_task_class(b, roots, apps) for c in family for b in c.bases)
+        run = next((r for c in family if (r := _method(c, "run"))), None)
+        abstract = _attribute(cls, "abstract")
+        if not run or not (from_celery or cls.name in registered):
+            continue
+        if isinstance(abstract, ast.Constant) and abstract.value is True:
+            continue
+        name_node = next((n for c in family if (n := _attribute(c, "name"))), None)
+        if isinstance(name_node, ast.Constant) and name_node.value is None:
+            name_node = None  # Celery treats None as "work it out"
+        explicit = isinstance(name_node, ast.Constant) and isinstance(name_node.value, str)
+        static = any(last_name(d) == "staticmethod" for d in run.decorator_list)
+        yield Task(
+            name=name_node.value if explicit else f"{module}.{cls.name}",  # type: ignore[union-attr]
+            func_name=cls.name,
+            path=path,
+            line=run.lineno if run in cls.body else cls.lineno,
+            signature=_signature(run.args, drop_first=not static),
+            node=run,
+            explicit_name=explicit,
+            dynamic_name=name_node is not None and not explicit,
+            wrappers=tuple(ast.unparse(d) for d in run.decorator_list),
+            ignored=_ignored(lines, cls) | _ignored(lines, run),
+            is_class=True,
+            instances=tuple(instances.get(cls.name, ())),
+        )
+
+
+def _instances(tree: ast.Module, classes: Collection[str]) -> tuple[dict[str, list[str]], set[str]]:
+    """Find ``job = app.register_task(Job())``: variables per class, and the classes that are registered."""
+    instances: dict[str, list[str]] = {}
+    registered: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and last_name(node.func) == "register_task" and node.args:
+            registered.add(_class_of(node.args[0]))
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            value: ast.expr = node.value
+            if last_name(node.value.func) == "register_task" and node.value.args:
+                value = node.value.args[0]
+            elif last_name(node.value.func) not in classes:
+                continue
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            instances.setdefault(_class_of(value), []).extend(names)
+    # job = Job(), then app.register_task(job)
+    registered |= {cls for cls, names in instances.items() if registered & set(names)}
+    return instances, registered
+
+
+def _class_of(node: ast.expr) -> str:
+    return last_name(node.func if isinstance(node, ast.Call) else node)
+
+
+def _family(cls: ast.ClassDef, classes: Mapping[str, ast.ClassDef]) -> list[ast.ClassDef]:
+    """The class and the parents that are defined in the same file, nearest first."""
+    family = [cls]
+    for member in family:  # grows while we walk it
+        parents = (classes.get(last_name(b)) for b in member.bases if isinstance(b, ast.Name))
+        family += [p for p in parents if p and p not in family]
+    return family
+
+
+def _is_task_class(node: ast.expr, roots: set[str], apps: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in roots
+    return isinstance(node, ast.Attribute) and node.attr == "Task" and last_name(node.value) in apps | {"celery"}
+
+
+def _method(cls: ast.ClassDef, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    methods = (n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    return next((m for m in methods if m.name == name), None)
+
+
+def _attribute(cls: ast.ClassDef, name: str) -> ast.expr | None:
+    for node in cls.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            return node.value
+    return None
 
 
 def _celery_names(tree: ast.Module, app_names: Collection[str]) -> tuple[set[str], set[str]]:
@@ -98,12 +202,12 @@ def _celery_names(tree: ast.Module, app_names: Collection[str]) -> tuple[set[str
             wanted |= {"task"} if parts[-1] == "celery" else set()
             aliases |= {a.asname or a.name for a in node.names if a.name in wanted}
         elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            if _last_name(node.value.func) == "Celery":
+            if last_name(node.value.func) == "Celery":
                 apps |= {t.id for t in node.targets if isinstance(t, ast.Name)}
     return aliases, apps
 
 
-def _last_name(node: ast.expr) -> str:
+def last_name(node: ast.expr) -> str:
     if isinstance(node, ast.Name):
         return node.id
     return node.attr if isinstance(node, ast.Attribute) else ""
@@ -114,7 +218,7 @@ def _is_task_decorator(node: ast.expr, aliases: set[str], apps: set[str]) -> boo
         return node.id in aliases
     if not isinstance(node, ast.Attribute):
         return False
-    base = _last_name(node.value)
+    base = last_name(node.value)
     return (node.attr == "shared_task" and base == "celery") or (node.attr == "task" and base in apps)
 
 
@@ -140,7 +244,7 @@ def _signature(args: ast.arguments, drop_first: bool) -> inspect.Signature:
     return inspect.Signature(params)
 
 
-def _ignored(lines: list[str], node: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+def _ignored(lines: list[str], node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> frozenset[str]:
     first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
     last = max(node.lineno, node.body[0].lineno - 1)
     rules: set[str] = set()

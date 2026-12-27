@@ -17,15 +17,25 @@ class Task:
     """A Celery task as declared in source code. Nothing is imported or executed."""
 
     name: str
-    func_name: str
+    func_name: str  # or the class name, for a class-based task
     path: str
     line: int
     signature: inspect.Signature
-    node: ast.FunctionDef | ast.AsyncFunctionDef = field(repr=False, compare=False)
+    node: ast.FunctionDef | ast.AsyncFunctionDef = field(repr=False, compare=False)  # ``run`` for a class
     explicit_name: bool = False
     dynamic_name: bool = False
     wrappers: tuple[str, ...] = ()  # other decorators, which may change what the task accepts
     ignored: frozenset[str] = frozenset()  # rules silenced by a comment; "*" means all
+
+    is_class: bool = False
+    instances: tuple[str, ...] = ()  # variables that hold the registered object of a class-based task
+
+    @property
+    def sender(self) -> str:
+        """What code calls ``.delay()`` on."""
+        if self.instances:
+            return self.instances[0]
+        return f"{self.func_name}()" if self.is_class else self.func_name
 
     @property
     def body_key(self) -> str:

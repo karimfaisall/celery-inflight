@@ -1,5 +1,5 @@
 import pytest
-from helpers import parse, task
+from helpers import class_task, parse, task
 
 from celery_inflight.core.parser import module_name
 
@@ -54,3 +54,48 @@ def test_module_name():
     assert module_name("backend/shop/jobs/__init__.py", dirs) == "shop.jobs"
     assert module_name("src/worker/tasks.py", set()) == "worker.tasks"
     assert module_name("tasks.py", set()) == "tasks"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from celery import Task\nclass Job(Task):\n    def run(self, a): ...",
+        "import celery\nclass Job(celery.Task):\n    def run(self, a): ...",
+        "from x import app\nclass Job(app.Task):\n    def run(self, a): ...",
+        "from celery import Task\nclass B(Task):\n    abstract = True\n    def run(self, a): ...\nclass Job(B): ...",
+        "from x import Base, app\nclass Job(Base):\n    def run(self, a): ...\napp.register_task(Job())",
+        "from x import Base, app\nclass Job(Base):\n    def run(self, a): ...\nj = Job()\napp.register_task(j)",
+    ],
+)
+def test_finds_class_based_tasks(source):
+    [found] = parse(source)
+    assert (found.name, str(found.signature)) == ("app.tasks.Job", "(a)")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # only a base for decorated functions, which is how most projects use Task classes
+        "from celery import Task\nclass Logged(Task):\n    def on_failure(self, *a): ...",
+        "from celery import Task\nclass Base(Task):\n    abstract = True\n    def run(self): ...",
+        "from luigi import Task\nclass Job(Task):\n    def run(self): ...",
+        "class Job:\n    def run(self): ...",
+    ],
+)
+def test_ignores_classes_that_are_not_tasks(source):
+    assert names(source) == []
+
+
+def test_a_decorated_function_with_a_class_base_is_one_task():
+    source = "from celery import Task, shared_task\nclass B(Task): ...\n@shared_task(base=B)\ndef job(a): ..."
+    [found] = parse(source)
+    assert (found.name, found.is_class, str(found.signature)) == ("app.tasks.job", False, "(a)")
+
+
+def test_class_based_names():
+    [named] = parse(class_task("self, a", '    name = "billing.send"\n'))
+    assert (named.name, named.instances, named.sender) == ("billing.send", ("job",), "job")
+    [dynamic] = parse(class_task("self", "    name = PREFIX + 'x'\n"))
+    assert dynamic.dynamic_name
+    [inherited] = parse("from celery import Task\nclass Job(Task):\n    name = None\n    def run(self): ...")
+    assert (inherited.name, inherited.sender) == ("app.tasks.Job", "Job()")

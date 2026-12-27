@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from helpers import HEADER, task
+from helpers import HEADER, class_task, task
 
 from celery_inflight.cli import main
 
@@ -119,6 +119,50 @@ def test_an_unknown_or_missing_caller_stays_an_error(git, call):
     git.commit({"app/__init__.py": "", "app/views.py": call, "app/tasks.py": task("a, b=1")})
     git.write({"app/tasks.py": task("a")})
     assert main(["check", "--repo", str(git.root)]) == 1
+
+
+@pytest.mark.parametrize(
+    ("call", "code"),
+    [
+        ("from .tasks import job\njob.delay(1, 2)", 1),
+        ("from .tasks import job\njob.delay(1)", 0),
+        ("from .tasks import job as send\nsend.delay(1, 2)", 1),
+        ("from .tasks import Job\nJob().delay(1, 2)", 1),
+        ("from .tasks import Job\nJob().apply_async((1,))", 0),
+        ("app.tasks['app.tasks.Job'].delay(1, 2)", 1),
+        ("app.tasks[Job.name].delay(1)", 0),
+        ("app.send_task(Job.name, (1, 2))", 1),
+        ("", 1),
+    ],
+)
+def test_callers_of_a_class_based_task(git, capsys, call, code):
+    git.commit({"app/__init__.py": "", "app/views.py": call, "app/tasks.py": class_task("self, a, b=1")})
+    git.write({"app/tasks.py": class_task("self, a")})
+    assert main(["check", "--repo", str(git.root)]) == code
+    out = capsys.readouterr().out
+    assert "arg-removed  app.tasks.Job" in out
+    assert "Queued today by: app/views.py" in out or not (code and call)
+
+
+def test_renaming_a_class_loses_its_queued_jobs(git, capsys):
+    source = class_task("self, a").replace("return 1", "a += 1\n        return a")
+    git.commit(PKG | {"app/tasks.py": source})
+    git.write({"app/tasks.py": source.replace("Job", "Better")})
+    assert main(["check", "--repo", str(git.root)]) == 1
+    assert 'set name="app.tasks.Job" on the task' in capsys.readouterr().out
+
+
+def test_turning_a_class_into_a_function_is_compared(git, capsys):
+    git.commit(PKG | {"app/tasks.py": class_task("self, a", '    name = "app.tasks.job"\n')})
+    git.write({"app/tasks.py": task("a, b")})
+    assert main(["check", "--repo", str(git.root)]) == 1
+    assert "new-required-arg  app.tasks.job" in capsys.readouterr().out
+
+
+def test_a_class_can_silence_a_rule(git):
+    git.commit(PKG | {"app/tasks.py": class_task("self, a")})
+    git.write({"app/tasks.py": class_task("self, a, b", "    # inflight: ignore[new-required-arg]\n")})
+    assert main(["check", "--repo", str(git.root)]) == 0
 
 
 def test_an_aliased_import_is_followed(git, capsys):
