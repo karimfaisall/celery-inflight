@@ -19,7 +19,8 @@
 
 An argument error becomes a warning only when the tool can read every caller in your repo and none of them sends a job
 that would break. If it finds no caller, or one it can't read, the error stays. It follows `.delay()`,
-`.apply_async()`, signatures, renamed imports, `send_task("name")`, `app.tasks["name"]` and beat schedules.
+`.apply_async()`, Django's `.delay_on_commit()` and `.apply_async_on_commit()`, signatures,
+renamed imports, `send_task("name")`, `app.tasks["name"]` and beat schedules.
 
 Use `--strict` to fail on warnings too. To accept one finding, add a comment above the function, or at the top of the class:
 `# inflight: ignore[arg-removed]`.

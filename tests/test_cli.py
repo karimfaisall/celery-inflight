@@ -80,6 +80,10 @@ def test_github_output(git, capsys, monkeypatch, tmp_path_factory):
     [
         ("job.delay(1)", "a, b=1", "a", 0),  # nobody sends the removed argument
         ("job.delay(1, 2)", "a, b=1", "a", 1),
+        ("job.delay_on_commit(1, b=2)\njob.delay(1)", "a, b=1", "a", 1),
+        ("job.delay_on_commit(1)", "a, b=1", "a", 0),
+        ("job.apply_async_on_commit(args=[1], kwargs={'b': 2})\njob.delay(1)", "a, b=1", "a", 1),
+        ("job.apply_async_on_commit((1,), countdown=5)", "a, b=1", "a", 0),
         ("job.apply_async((1,), {'b': 2}, countdown=5)", "a, b=1", "a", 1),
         ("job.apply_async(args=[1], countdown=5)", "a, b=1", "a", 0),
         ("job.delay(*stuff)", "a, b=1", "a", 1),  # can't tell, so stay strict
