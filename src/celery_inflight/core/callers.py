@@ -11,7 +11,9 @@ from .models import Issue, Severity, Task
 from .parser import last_name
 from .rules import ARGS_SHIFTED
 
-_SENDERS = {"delay", "apply_async", "s", "si", "signature"}
+_DIRECT = {"delay", "delay_on_commit", "si"}
+_WITH_OPTIONS = {"apply_async", "apply_async_on_commit"}
+_SENDERS = _DIRECT | _WITH_OPTIONS | {"s", "signature"}
 _BY_NAME = {"send_task", "signature"}
 
 
@@ -67,9 +69,9 @@ def _sent(node: ast.Call, names: set[str], task: Task) -> tuple[bool, JobShape |
             target = target.func
         if last_name(target) not in names:
             return False, None
-    if method in ("delay", "si"):
+    if method in _DIRECT:
         return True, _shape(node.args, [k.arg for k in node.keywords], task)
-    if method == "apply_async":
+    if method in _WITH_OPTIONS:
         return True, _options_shape(node, 0, task)
     return True, None  # .s() and .signature() may receive an extra argument from a chain
 
